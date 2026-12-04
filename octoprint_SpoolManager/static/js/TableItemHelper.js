@@ -40,12 +40,29 @@ function TableItemHelper(loadItemsFunction, defaultPageSize, defaultSortColumn, 
     self.selectedColorsForFilter = ko.observableArray();
 
     self.isInitialLoadDone = false;
+    // true while updateCatalogs() widens an "all" selection to newly loaded catalog items, so the
+    // selection subscriptions don't fire another query for it
+    self._syncingCatalogs = false;
     // ############################################################################################### private functions
 
 
+    // true when every catalog item is selected (an empty catalog counts as all)
+    self._coversAll = function(allItems, selectedItems){
+        for (let item of allItems) {
+            if (selectedItems.indexOf(item) == -1){
+                return false;
+            }
+        }
+        return true;
+    }
+
+    self._colorIds = function(colorItems){
+        return colorItems.map(function(colorItem){ return colorItem.colorId; });
+    }
+
     self._evalFilter = function(allItems, selectedItems){
         var filterResult = ["all"];
-        if (allItems.length != selectedItems.length){
+        if (self._coversAll(allItems, selectedItems) == false){
             filterResult = selectedItems;
         }
         return filterResult;
@@ -62,7 +79,7 @@ function TableItemHelper(loadItemsFunction, defaultPageSize, defaultSortColumn, 
 
         var materialFilter = self._evalFilter(self.allMaterials(), self.selectedMaterialsForFilter());
         var vendorFilter = self._evalFilter(self.allVendors(), self.selectedVendorsForFilter());
-        var colorFilter = self._evalFilter(self.allColors(), self.selectedColorsForFilter());
+        var colorFilter = self._evalFilter(self._colorIds(self.allColors()), self.selectedColorsForFilter());
 
         var selectedFilterNamesString = "";
         var selectedFilterNames = self.selectedFilterNameArrayKO();
@@ -106,8 +123,9 @@ function TableItemHelper(loadItemsFunction, defaultPageSize, defaultSortColumn, 
         } else{
             self.showAllMaterialsForFilter(false);
         }
-        // TODO Optimize enable after the values where initialy changed
-        self.reloadItems();
+        if (self._syncingCatalogs == false){
+            self.reloadItems();
+        }
     });
     self.selectedVendorsForFilter.subscribe(function(newValues) {
         if (self.selectedVendorsForFilter().length > 0){
@@ -115,8 +133,9 @@ function TableItemHelper(loadItemsFunction, defaultPageSize, defaultSortColumn, 
         } else{
             self.showAllVendorsForFilter(false);
         }
-        // TODO Optimize enable after the values where initialy changed
-        self.reloadItems();
+        if (self._syncingCatalogs == false){
+            self.reloadItems();
+        }
     });
     self.selectedColorsForFilter.subscribe(function(newValues) {
         if (self.selectedColorsForFilter().length > 0){
@@ -125,8 +144,7 @@ function TableItemHelper(loadItemsFunction, defaultPageSize, defaultSortColumn, 
             self.showAllColorsForFilter(false);
         }
 
-        if (self.selectedColorsForFilter().length != 0){
-            // TODO Optimize enable after the values where initialy changed
+        if (self.selectedColorsForFilter().length != 0 && self._syncingCatalogs == false){
             self.reloadItems();
         }
 
@@ -155,9 +173,33 @@ function TableItemHelper(loadItemsFunction, defaultPageSize, defaultSortColumn, 
         var vendorsCatalog = self.allCatalogs["vendors"];
         var colorsCatalog = self.allCatalogs["colors"];
 
+        // A filter that had everything selected stays "all" when the catalogs grow. Before, the
+        // selections started empty and the first catalog load (e.g. after a page refresh) made
+        // "selected" shorter than "all", so the next query filtered every spool out ("0 / 1")
+        // until the user re-ticked "all".
+        var materialsWereAll = self._coversAll(self.allMaterials(), self.selectedMaterialsForFilter());
+        var vendorsWereAll = self._coversAll(self.allVendors(), self.selectedVendorsForFilter());
+        var colorsWereAll = self._coversAll(self._colorIds(self.allColors()), self.selectedColorsForFilter());
+
         self.allMaterials(materialsCatalog);
         self.allVendors(vendorsCatalog);
         self.allColors(colorsCatalog);
+
+        self._syncingCatalogs = true;
+        try {
+            if (materialsWereAll && !self._coversAll(self.allMaterials(), self.selectedMaterialsForFilter())){
+                self.selectedMaterialsForFilter(self.allMaterials().slice());
+            }
+            if (vendorsWereAll && !self._coversAll(self.allVendors(), self.selectedVendorsForFilter())){
+                self.selectedVendorsForFilter(self.allVendors().slice());
+            }
+            var allColorIds = self._colorIds(self.allColors());
+            if (colorsWereAll && !self._coversAll(allColorIds, self.selectedColorsForFilter())){
+                self.selectedColorsForFilter(allColorIds);
+            }
+        } finally {
+            self._syncingCatalogs = false;
+        }
     }
 
     self.paginatedItems = ko.dependentObservable(function() {

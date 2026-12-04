@@ -2,10 +2,13 @@
 from __future__ import absolute_import
 
 import math
+import threading
+import time
 from datetime import datetime
 import flask
 import octoprint.plugin
 from octoprint.events import Events
+from octoprint.util import RepeatedTimer
 from octoprint.access.permissions import Permissions
 from octoprint_SpoolManager.DatabaseManager import DatabaseManager
 
@@ -53,6 +56,12 @@ class SpoolmanagerPlugin(
         # TODO no idea what this thing is doing in detail self._filamentOdometer.set_g90_extruder(self._settings.getBoolean(["feature", "g90InfluencesExtruder"]))
 
         self.myFilamentOdometer = NewFilamentOdometer(self._extrusionValuesChanged)
+        # the odometer is fed on the comm sending thread and read on the live-usage timer and event threads
+        self._odometerLock = threading.Lock()
+        # one commit at a time: a live commit and the end-of-print commit must not both add to the same spool
+        self._commitLock = threading.RLock()
+        self._lastLiveCommit = time.monotonic()
+        self._liveUsageTimer = None
         self.myFilamentOdometer.set_g90_extruder(self._settings.get_boolean(["feature", "g90InfluencesExtruder"]))
 
         self._filamentManagerPluginImplementation = None
@@ -453,7 +462,9 @@ class SpoolmanagerPlugin(
         # starting new print
 
         # self._filamentOdometer.reset()
-        self.myFilamentOdometer.reset()
+        with self._odometerLock:
+            self.myFilamentOdometer.reset()
+        self._lastLiveCommit = time.monotonic()
 
         reloadTable = False
         selectedSpools = self.loadSelectedSpools()
@@ -473,12 +484,28 @@ class SpoolmanagerPlugin(
                                         ))
     # assign the current extrusion to the current selected spools
 
-    def commitOdometerData(self):
+    def commitOdometerData(self, final=True):
+        """Add the filament extruded since the last commit to the selected spools and reset the counter.
+
+        final: the print ended, failed, was cancelled or paused (sends the after-print event bus message).
+        Live commits during a print (final=False) skip the event and anything below 0.5 mm.
+        """
+        with self._commitLock:
+            with self._odometerLock:
+                allExtrusions = list(self.myFilamentOdometer.getExtrusionAmount())
+                if not final and max(allExtrusions + [0.0]) < 0.5:
+                    return
+                self.myFilamentOdometer.reset_extruded_length()
+            self._lastLiveCommit = time.monotonic()
+            self._commitExtrusions(allExtrusions, final)
+
+    def _commitExtrusions(self, allExtrusions, final):
         reload = False
         selectedSpools = self.loadSelectedSpools()
         for toolIndex, spoolModel in enumerate(selectedSpools):
             if spoolModel is None:
-                self._logger.warning("Tool %d: No spool selected, could not update values after print" % toolIndex)
+                if final:
+                    self._logger.warning("Tool %d: No spool selected, could not update values after print" % toolIndex)
                 continue
 
             # - Last usage datetime
@@ -486,10 +513,11 @@ class SpoolmanagerPlugin(
             spoolModel.lastUse = lastUsage
             # - Used length
             try:
-                allExtrusions = self.myFilamentOdometer.getExtrusionAmount()
                 currentExtrusionLength = allExtrusions[toolIndex]
             except (KeyError, IndexError):
                 self._logger.info("Tool %d: No filament extruded" % toolIndex)
+                continue
+            if not final and currentExtrusionLength <= 0:
                 continue
             self._logger.info("Tool %d: Extruded filament length: %s" % (toolIndex, str(currentExtrusionLength)))
             spoolUsedLength = 0.0 if StringUtils.isEmpty(spoolModel.usedLength) == True else spoolModel.usedLength
@@ -522,11 +550,10 @@ class SpoolmanagerPlugin(
                 "colorName": spoolModel.colorName,
                 "remainingWeight": spoolModel.remainingWeight
             }
-            self._sendPayload2EventBus(EventBusKeys.EVENT_BUS_SPOOL_WEIGHT_UPDATED_AFTER_PRINT, eventPayload)
+            if final:
+                self._sendPayload2EventBus(EventBusKeys.EVENT_BUS_SPOOL_WEIGHT_UPDATED_AFTER_PRINT, eventPayload)
 
             reload = True
-
-        self.myFilamentOdometer.reset_extruded_length()
 
         if reload:
             self._sendDataToClient(dict(
@@ -642,14 +669,28 @@ class SpoolmanagerPlugin(
     def on_after_startup(self):
         # check if needed plugins were available
         self._checkForMissingPluginInfos()
+        # live usage: a 1 s tick that commits every liveUsageInterval seconds while printing
+        self._liveUsageTimer = RepeatedTimer(1.0, self._liveUsageTick, daemon=True)
+        self._liveUsageTimer.start()
         pass
+
+    def _liveUsageTick(self):
+        try:
+            interval = self._settings.get_int([SettingsKeys.SETTINGS_KEY_LIVE_USAGE_INTERVAL])
+            if interval is None or interval <= 0 or not self._printer.is_printing():
+                return
+            if time.monotonic() - self._lastLiveCommit >= interval:
+                self.commitOdometerData(final=False)
+        except Exception:
+            self._logger.exception("Live spool usage update failed")
 
     # Listen to all  g-code which where already sent to the printer (thread: comm.sending_thread)
     def on_sentGCodeHook(self, comm_instance, phase, cmd, cmd_type, gcode, *args, **kwargs):
 
         # TODO maybe later via a queue
         # self._filamentOdometer.parse(gcode, cmd)
-        self.myFilamentOdometer.processGCodeLine(cmd)
+        with self._odometerLock:
+            self.myFilamentOdometer.processGCodeLine(cmd)
         # if self.pauseEnabled and self.check_threshold():
         #   self._logger.info("Filament is running out, pausing print")
         #   self._printer.pause_print()
@@ -779,6 +820,7 @@ class SpoolmanagerPlugin(
         settings[SettingsKeys.SETTINGS_KEY_WARN_IF_FILAMENT_NOT_ENOUGH] = True
         settings[SettingsKeys.SETTINGS_KEY_CURRENCY_SYMBOL] = "€"
         settings[SettingsKeys.SETTINGS_KEY_SAFETY_LENGTH] = 0
+        settings[SettingsKeys.SETTINGS_KEY_LIVE_USAGE_INTERVAL] = 5
 
         ## QR-Code
         settings[SettingsKeys.SETTINGS_KEY_QR_CODE_ENABLED] = True
@@ -878,7 +920,7 @@ class SpoolmanagerPlugin(
 
                 # version check: GitHub repository
                 type="github_release",
-                user="WildRikku",
+                user="alexlanghart",  # fork: updates come from alexlanghart/OctoPrint-SpoolManager releases, never upstream
                 repo="OctoPrint-SpoolManager",
                 current=self._plugin_version,
 
@@ -897,7 +939,7 @@ class SpoolmanagerPlugin(
                 ],
 
                 # update method: pip
-                pip="https://github.com/WildRikku/OctoPrint-SpoolManager/releases/download/{target_version}/main.zip"
+                pip="https://github.com/alexlanghart/OctoPrint-SpoolManager/releases/download/{target_version}/main.zip"
             )
         )
 

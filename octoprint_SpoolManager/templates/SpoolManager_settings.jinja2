@@ -57,6 +57,16 @@
                         </div>
                     </div>
                 </div>
+                <div class="control-group">
+                    <label class="control-label">Update spool usage while printing every</label>
+                    <div class="controls">
+                        <div class="input-append">
+                            <input type="number" step="1" min="0" class="input-mini text-right" data-bind="value: pluginSettings.liveUsageInterval" >
+                            <span class="add-on">s</span>
+                        </div>
+                        <span class="help-block">Writes the filament used so far to the selected spools during a print. 0 = only when the print ends, fails, is cancelled or paused.</span>
+                    </div>
+                </div>
 <!--
                 <h4>Default Catalogs</h4>
                 <div>
