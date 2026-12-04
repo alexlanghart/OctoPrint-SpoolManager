@@ -12,6 +12,8 @@ class SettingsKeys():
 	SETTINGS_KEY_CURRENCY_SYMBOL = "currencySymbol"
 
 	SETTINGS_KEY_SAFETY_LENGTH = "safetyLength" # in mm e.g. ptfe-tube
+	# seconds between writes of the filament used so far to the selected spools while printing; 0 = only at the end
+	SETTINGS_KEY_LIVE_USAGE_INTERVAL = "liveUsageInterval"
 
 	## QR - Code
 	SETTINGS_KEY_QR_CODE_ENABLED = "qrCodeEnabled"

@@ -35,6 +35,15 @@ class NewFilamentOdometer(object):
 			self.totalExtrusion[toolIndex] = 0.0
 		# yes, it it changed, but the UI should present last used value self._fireExtrusionChangedEvent()
 
+	# take the extrusion counted so far and start counting again from here, keeping any retract that is
+	# still outstanding: re-priming it later must not count as new filament (live commits land mid-retract)
+	def commit_extruded_length(self):
+		committed = list(self.maxExtrusion)
+		for toolIndex in range(len(self.maxExtrusion)):
+			self.totalExtrusion[toolIndex] -= self.maxExtrusion[toolIndex]
+			self.maxExtrusion[toolIndex] = 0.0
+		return committed
+
 	def processGCodeLine(self, line):
 
 		# origLine = line

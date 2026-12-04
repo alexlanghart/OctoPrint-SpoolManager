@@ -186,7 +186,7 @@ def isNotEmpty(value):
 #################### START: copied from octorprint 1.4.x for 1.3.x compatible reason
 
 import sys
-from past.builtins import basestring, unicode
+basestring = (str, bytes); unicode = str  # Python 3: no "future" package needed
 def to_bytes(s_or_u, encoding="utf-8", errors="strict"):
 	# type: (Union[unicode, bytes], str, str) -> bytes
 	"""Make sure ``s_or_u`` is a bytestring."""

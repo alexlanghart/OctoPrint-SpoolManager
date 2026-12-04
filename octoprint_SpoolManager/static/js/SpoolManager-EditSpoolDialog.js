@@ -285,7 +285,8 @@ function SpoolManagerEditSpoolDialog(){
             if (Array.isArray(updateData.labels) == false){
                 selectedLabels = JSON.parse(updateData.labels)
             }
-            ko.utils.arrayPushAll(this.labels, selectedLabels);
+            // a spool saved without labels stores JSON null
+            ko.utils.arrayPushAll(this.labels, selectedLabels || []);
         }
 
         // assign content to the Note-Section
