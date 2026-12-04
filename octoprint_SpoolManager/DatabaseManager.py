@@ -1119,7 +1119,8 @@ class DatabaseManager(object):
                 value = spool.labels
                 if (value != None):
                     spoolLabels = json.loads(value)
-                    for singleLabel in spoolLabels:
+                    # a spool saved without labels stores JSON null
+                    for singleLabel in (spoolLabels or []):
                         result.add(singleLabel)
             return result
 
