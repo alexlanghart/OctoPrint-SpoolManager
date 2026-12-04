@@ -492,10 +492,9 @@ class SpoolmanagerPlugin(
         """
         with self._commitLock:
             with self._odometerLock:
-                allExtrusions = list(self.myFilamentOdometer.getExtrusionAmount())
-                if not final and max(allExtrusions + [0.0]) < 0.5:
+                if not final and max(list(self.myFilamentOdometer.getExtrusionAmount()) + [0.0]) < 0.5:
                     return
-                self.myFilamentOdometer.reset_extruded_length()
+                allExtrusions = self.myFilamentOdometer.commit_extruded_length()
             self._lastLiveCommit = time.monotonic()
             self._commitExtrusions(allExtrusions, final)
 
